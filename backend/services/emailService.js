@@ -1,35 +1,48 @@
-const nodemailer = require("nodemailer");
+const axios = require("axios");
 
 const sendTestEmail = async (subject, emailBody) => {
-
   if (
-    !process.env.SMTP_USER ||
-    !process.env.SMTP_PASS ||
+    !process.env.BREVO_API_KEY ||
+    !process.env.BREVO_SENDER_EMAIL ||
     !process.env.TEST_EMAIL
   ) {
-    throw new Error("SMTP configuration is missing");
+    throw new Error("Brevo configuration is missing");
   }
 
-  const transporter = nodemailer.createTransport({
-    service: "gmail",
+  const response = await axios.post(
+    "https://api.brevo.com/v3/smtp/email",
+    {
+      sender: {
+        name: process.env.BREVO_SENDER_NAME || "Startup Connect",
+        email: process.env.BREVO_SENDER_EMAIL
+      },
 
-    auth: {
-      user: process.env.SMTP_USER,
-      pass: process.env.SMTP_PASS
+      to: [
+        {
+          email: process.env.TEST_EMAIL
+        }
+      ],
+
+      replyTo: {
+        email: process.env.BREVO_SENDER_EMAIL
+      },
+
+      subject: `[TEST] ${subject}`,
+
+      textContent: emailBody
+    },
+    {
+      headers: {
+        "api-key": process.env.BREVO_API_KEY,
+        "Content-Type": "application/json",
+        accept: "application/json"
+      },
+
+      timeout: 20000
     }
-  });
+  );
 
-  const info = await transporter.sendMail({
-    from: process.env.SMTP_USER,
-
-    // Only send to configured test email
-    to: process.env.TEST_EMAIL,
-
-    subject: `[TEST] ${subject}`,
-
-    text: emailBody
-  });
-  return info;
+  return response.data;
 };
 
 module.exports = sendTestEmail;

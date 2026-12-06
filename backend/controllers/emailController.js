@@ -216,12 +216,12 @@ exports.sendEmail = async (req, res) => {
         {
           $set: {
             status: "failed",
-            failureReason: "SMTP sending failed"
+            failureReason: "Email API sending failed"
           }
         }
       );
 
-      console.error("SMTP Error:", error.message);
+      console.error("Email API Error:", error.message);
 
       return res.status(502).json({
         message: "Test email sending failed"
@@ -242,7 +242,10 @@ exports.sendEmail = async (req, res) => {
     });
 
   } catch (error) {
-    console.error(error.message);
+    console.error(
+    "Brevo Error:",
+    error.response?.data?.message || error.message
+   );
 
     res.status(500).json({
       message: "Unable to complete email operation"
