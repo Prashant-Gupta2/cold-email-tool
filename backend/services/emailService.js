@@ -29,11 +29,6 @@ const sendTestEmail = async (subject, emailBody) => {
 
     text: emailBody
   });
-   console.log("Sender:", info.envelope.from);
-console.log("Recipient:", info.envelope.to);
-console.log("Accepted:", info.accepted);
-console.log("Rejected:", info.rejected);
-console.log("Message ID:", info.messageId);
   return info;
 };
 
