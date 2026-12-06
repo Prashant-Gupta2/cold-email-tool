@@ -13,6 +13,7 @@ const startupRoutes = require("./routes/startupRoutes");
 const emailRoutes = require("./routes/emailRoutes");
 
 const app = express();
+app.set("trust proxy", 1);
 
 // Middleware
 app.use(cors({
