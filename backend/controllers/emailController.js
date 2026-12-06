@@ -191,8 +191,8 @@ exports.sendEmail = async (req, res) => {
         }
       },
       {
-        new: true
-      }
+      returnDocument: "after"
+     }
     );
 
     if (!outreach) {
