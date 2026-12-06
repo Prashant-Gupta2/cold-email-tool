@@ -221,8 +221,11 @@ exports.sendEmail = async (req, res) => {
         }
       );
 
-      console.error("Email API Error:", error.message);
-
+console.error("Brevo Error:", {
+  status: error.response?.status,
+  code: error.response?.data?.code,
+  message: error.response?.data?.message || error.message
+});
       return res.status(502).json({
         message: "Test email sending failed"
       });
