@@ -84,9 +84,17 @@ export default function Discover() {
           signal: controller.signal
         });
         if (controller.signal.aborted) return;
-        setProfile(data.profile);
         setFounders(data.recommendations);
         setTotalFounders(data.total);
+        if (data.profile !== undefined) {
+          setProfile(data.profile);
+        } else {
+          // The previous API serves the profile separately during a rolling deployment.
+          setLoading(false);
+          const fallback = await api.get("/profile", { signal: controller.signal })
+            .catch(() => null);
+          if (fallback && !controller.signal.aborted) setProfile(fallback.data.profile);
+        }
       } catch (error) {
         if (controller.signal.aborted) return;
         const response = error.response;
