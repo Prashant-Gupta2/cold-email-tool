@@ -1,4 +1,13 @@
 require("dotenv").config();
+const dns = require("node:dns");
+
+dns.setServers(["8.8.8.8", "8.8.4.4"]);
+
+const redis = require("./config/redis");
+
+redis.connect().catch((error) => {
+  console.error("Redis connection failed:", error.message);
+});
 
 const express = require("express");
 const connectDB = require("./config/db");
