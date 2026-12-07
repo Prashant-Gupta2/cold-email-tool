@@ -2,50 +2,82 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 
+# Normalize text for case-insensitive comparison
 def normalize(value):
-    return value.strip().lower()
+    return (value or "").strip().lower()
 
 
-def find_common_items(first, second):
-    second_set = {
+# Remove empty values and case-insensitive duplicates
+def normalize_items(items):
+    return {
         normalize(item)
-        for item in second
-        if item.strip()
+        for item in (items or [])
+        if normalize(item)
     }
 
-    return list(dict.fromkeys([
-        item for item in first
-        if normalize(item) in second_set
-    ]))
+
+# Find common items without duplicates
+def find_common_items(first, second):
+
+    second_set = normalize_items(second)
+
+    seen = set()
+    common = []
+
+    for item in (first or []):
+
+        normalized = normalize(item)
+
+        if (
+            normalized
+            and normalized in second_set
+            and normalized not in seen
+        ):
+            common.append(item.strip())
+            seen.add(normalized)
+
+    return common
 
 
+# Safely combine list items
+def join_items(items):
+    return " ".join(
+        item.strip()
+        for item in (items or [])
+        if item and item.strip()
+    )
+
+
+# Build candidate text document
 def build_candidate_text(candidate):
 
     return " ".join([
-        " ".join(candidate.skills),
-        " ".join(candidate.education),
-        candidate.experience,
-        " ".join(candidate.previousCompanies),
-        " ".join(candidate.interests),
-        candidate.preferredRole
+        join_items(candidate.skills),
+        join_items(candidate.education),
+        candidate.experience or "",
+        join_items(candidate.previousCompanies),
+        join_items(candidate.interests),
+        candidate.preferredRole or ""
     ])
 
 
+# Build founder text document
 def build_founder_text(startup, founder):
 
     return " ".join([
-        startup.description,
-        startup.industry,
-        " ".join(startup.techStack),
-        " ".join(startup.relevantRoles),
-        " ".join(startup.interests),
-        " ".join(founder.education),
-        " ".join(founder.experience),
-        " ".join(founder.interests),
-        founder.bio
+        startup.description or "",
+        startup.industry or "",
+        join_items(startup.techStack),
+        join_items(startup.relevantRoles),
+        join_items(startup.interests),
+        join_items(founder.education),
+        join_items(founder.experience),
+        join_items(founder.interests),
+        founder.bio or ""
     ])
 
 
+# Main founder matching function
 def match_founders(candidate, startups):
 
     candidate_text = build_candidate_text(candidate)
@@ -54,9 +86,9 @@ def match_founders(candidate, startups):
     documents = [candidate_text]
 
     # Prepare individual founder documents
-    for startup in startups:
+    for startup in (startups or []):
 
-        for founder in startup.founders:
+        for founder in (startup.founders or []):
 
             founder_text = build_founder_text(
                 startup,
@@ -70,6 +102,7 @@ def match_founders(candidate, startups):
                 "founder": founder
             })
 
+    # Return empty result if no founders exist
     if not founder_records:
         return []
 
@@ -80,6 +113,7 @@ def match_founders(candidate, startups):
     )
 
     try:
+
         vectors = vectorizer.fit_transform(documents)
 
         # Compare candidate vector with founder vectors
@@ -89,18 +123,43 @@ def match_founders(candidate, startups):
         ).flatten()
 
     except ValueError:
+
+        # Handle empty vocabulary
         similarities = [0.0] * len(founder_records)
 
     recommendations = []
+
+    # Normalize candidate information once
+    candidate_skills = normalize_items(candidate.skills)
+
+    candidate_education = normalize_items(
+        candidate.education
+    )
+
+    candidate_interests = normalize_items(
+        candidate.interests
+    )
+
+    preferred_role = normalize(candidate.preferredRole)
 
     for index, record in enumerate(founder_records):
 
         startup = record["startup"]
         founder = record["founder"]
 
-        similarity = float(similarities[index])
+        # Keep similarity between 0 and 1
+        similarity = max(
+            0.0,
+            min(1.0, float(similarities[index]))
+        )
 
-        # Find matching skills
+        # Combine startup and founder interests
+        all_interests = (
+            (startup.interests or []) +
+            (founder.interests or [])
+        )
+
+        # Find matching technical skills
         common_skills = find_common_items(
             candidate.skills,
             startup.techStack
@@ -115,22 +174,24 @@ def match_founders(candidate, startups):
         # Find common interests
         common_interests = find_common_items(
             candidate.interests,
-            startup.interests + founder.interests
+            all_interests
         )
 
-        # Check preferred role
-        role_match = (
-            bool(candidate.preferredRole.strip())
-            and normalize(candidate.preferredRole) in [
-                normalize(role)
-                for role in startup.relevantRoles
-            ]
+        # Check preferred job role
+        role_match = bool(
+            preferred_role
+            and preferred_role in normalize_items(
+                startup.relevantRoles
+            )
         )
 
+        # ---------------------------------
         # Calculate individual scores
+        # ---------------------------------
+
         skill_score = (
             len(common_skills) /
-            max(len(set(map(normalize, candidate.skills))), 1)
+            max(len(candidate_skills), 1)
         )
 
         education_score = (
@@ -139,41 +200,83 @@ def match_founders(candidate, startups):
 
         interest_score = (
             len(common_interests) /
-            max(len(set(map(normalize, candidate.interests))), 1)
+            max(len(candidate_interests), 1)
         )
 
-        role_score = 1.0 if role_match else 0.0
+        role_score = (
+            1.0 if role_match else 0.0
+        )
 
-        # Weighted matching
+        # ---------------------------------
+        # Dynamic weighted matching
+        # ---------------------------------
+
+        # Text similarity: 50%
         weighted_scores = [
             (similarity, 0.50)
         ]
 
-        # Only use components with available data
-        if candidate.skills and startup.techStack:
-            weighted_scores.append((skill_score, 0.20))
-
-        if candidate.education and founder.education:
-            weighted_scores.append((education_score, 0.10))
-
-        if candidate.preferredRole and startup.relevantRoles:
-            weighted_scores.append((role_score, 0.15))
-
-        if candidate.interests and (
-            startup.interests or founder.interests
+        # Technical skills: 20%
+        if (
+            candidate_skills
+            and normalize_items(startup.techStack)
         ):
-            weighted_scores.append((interest_score, 0.05))
+            weighted_scores.append(
+                (skill_score, 0.20)
+            )
 
+        # Education: 10%
+        if (
+            candidate_education
+            and normalize_items(founder.education)
+        ):
+            weighted_scores.append(
+                (education_score, 0.10)
+            )
+
+        # Preferred role: 15%
+        if (
+            preferred_role
+            and normalize_items(startup.relevantRoles)
+        ):
+            weighted_scores.append(
+                (role_score, 0.15)
+            )
+
+        # Interests: 5%
+        if (
+            candidate_interests
+            and normalize_items(all_interests)
+        ):
+            weighted_scores.append(
+                (interest_score, 0.05)
+            )
+
+        # Calculate total available weight
         total_weight = sum(
-            weight for score, weight in weighted_scores
+            weight
+            for score, weight in weighted_scores
         )
 
+        # Calculate final weighted score
         final_score = sum(
             score * weight
             for score, weight in weighted_scores
         ) / total_weight
 
-        # Generate understandable matching reasons
+        # Ensure final score remains between 0 and 1
+        final_score = max(
+            0.0,
+            min(1.0, final_score)
+        )
+
+        # Convert into percentage
+        match_score = round(final_score * 100, 2)
+
+        # ---------------------------------
+        # Generate matching reasons
+        # ---------------------------------
+
         reasons = []
 
         if common_skills:
@@ -190,7 +293,8 @@ def match_founders(candidate, startups):
 
         if role_match:
             reasons.append(
-                f"Relevant career role: {candidate.preferredRole}"
+                f"Relevant career role: "
+                f"{candidate.preferredRole}"
             )
 
         if common_interests:
@@ -200,9 +304,19 @@ def match_founders(candidate, startups):
             )
 
         if not reasons:
-            reasons.append(
-                "Ranked by profile and company text similarity"
-            )
+
+            if similarity > 0:
+                reasons.append(
+                    "Ranked by profile and company text similarity"
+                )
+            else:
+                reasons.append(
+                    "No significant matching information found"
+                )
+
+        # ---------------------------------
+        # Prepare API response
+        # ---------------------------------
 
         recommendations.append({
             "startupId": startup.id,
@@ -213,7 +327,7 @@ def match_founders(candidate, startups):
             "industry": startup.industry,
             "website": startup.website,
             "description": startup.description,
-            "matchScore": round(final_score * 100, 2),
+            "matchScore": match_score,
             "commonSkills": common_skills,
             "commonEducation": common_education,
             "commonInterests": common_interests,
