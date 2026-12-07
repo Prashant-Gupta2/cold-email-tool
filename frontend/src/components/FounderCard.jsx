@@ -85,9 +85,9 @@ export default function FounderCard({
             Match Score
           </div>
 
-       <h3 className="text-2xl font-bold mt-1">
-       {Math.round(founder.matchScore * 100)}%
-       </h3>
+      <h3 className="text-2xl font-bold mt-1">
+      {Number(founder.matchScore).toFixed(2)}%
+      </h3>
 
         </div>
 
