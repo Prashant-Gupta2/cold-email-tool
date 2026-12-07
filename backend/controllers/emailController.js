@@ -283,10 +283,12 @@ exports.getEmailHistory = async (req, res) => {
 
     const [outreach, stats] = await Promise.all([
 
-      Outreach.find(filter)
-        .sort({ createdAt: -1 })
-        .limit(100)
-        .lean(),
+      req.query.summaryOnly === "true"
+        ? []
+        : Outreach.find(filter)
+            .sort({ createdAt: -1 })
+            .limit(100)
+            .lean(),
 
       Outreach.aggregate([
         {

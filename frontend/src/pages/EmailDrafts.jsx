@@ -21,6 +21,9 @@ export default function EmailDrafts() {
 
   const [drafts, setDrafts] = useState([]);
   const [selectedDraft, setSelectedDraft] = useState(null);
+  const [status, setStatus] = useState("draft");
+  const [summary, setSummary] = useState(null);
+  const [revision, setRevision] = useState(0);
 
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -30,41 +33,34 @@ export default function EmailDrafts() {
 
   const busy = editorBusy || Boolean(deletingId);
 
-  // Fetch editable emails
-
-  const fetchDrafts = async () => {
-
-    setLoading(true);
-    setError("");
-
-    try {
-
-      const { data } = await api.get("/emails/history");
-
-      const editableDrafts = data.outreach.filter(
-        email =>
-          email.status === "draft" ||
-          email.status === "failed"
-      );
-
-      setDrafts(editableDrafts);
-
-    } catch (error) {
-
-      setError(
-        error.response?.data?.message ||
-        "Unable to load email drafts"
-      );
-
-    } finally {
-
-      setLoading(false);
-    }
-  };
+  const refreshDrafts = () => setRevision(value => value + 1);
 
   useEffect(() => {
-    fetchDrafts();
-  }, []);
+    const controller = new AbortController();
+
+    const loadDrafts = async () => {
+      setLoading(true);
+      setError("");
+      try {
+        const { data } = await api.get("/emails/history", {
+          params: { status },
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        setDrafts(data.outreach);
+        setSummary(data.summary);
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setError(error.response?.data?.message || "Unable to load emails");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+
+    loadDrafts();
+    return () => controller.abort();
+  }, [status, revision]);
 
   // Search drafts
 
@@ -72,8 +68,7 @@ export default function EmailDrafts() {
 
     const keyword = search.trim().toLowerCase();
 
-    return drafts.filter(draft =>
-
+    return drafts.filter(draft => draft.status === status &&
       [
         draft.companyName,
         draft.founderName,
@@ -84,7 +79,7 @@ export default function EmailDrafts() {
 
     );
 
-  }, [drafts, search]);
+  }, [drafts, search, status]);
 
   // Select a saved draft
 
@@ -111,28 +106,8 @@ export default function EmailDrafts() {
   // Update draft after save or send
 
   const handleDraftUpdate = (updatedDraft) => {
-
     setSelectedDraft(updatedDraft);
-
-    setDrafts(prev => {
-
-      if (
-        updatedDraft.status !== "draft" &&
-        updatedDraft.status !== "failed"
-      ) {
-
-        return prev.filter(
-          draft => draft._id !== updatedDraft._id
-        );
-      }
-
-      return prev.map(draft =>
-        draft._id === updatedDraft._id
-          ? updatedDraft
-          : draft
-      );
-
-    });
+    refreshDrafts();
   };
 
   // Delete draft
@@ -153,9 +128,7 @@ export default function EmailDrafts() {
 
       await api.delete(`/emails/${id}`);
 
-      setDrafts(prev =>
-        prev.filter(draft => draft._id !== id)
-      );
+      refreshDrafts();
 
       if (selectedDraft?._id === id) {
         setSelectedDraft(null);
@@ -198,7 +171,7 @@ export default function EmailDrafts() {
         <div className="flex gap-3">
 
           <button
-            onClick={fetchDrafts}
+            onClick={refreshDrafts}
             disabled={loading || busy}
             className="flex items-center gap-2 bg-white border border-slate-300 px-4 py-2.5 rounded-xl"
           >
@@ -247,16 +220,26 @@ export default function EmailDrafts() {
 
         <section className="bg-white border border-slate-200 rounded-2xl p-5 space-y-5">
 
-          <div className="flex items-center justify-between">
-
-            <h2 className="text-lg font-bold">
-              Saved Drafts
-            </h2>
-
-            <span className="bg-indigo-100 text-indigo-700 rounded-lg px-3 py-1 text-sm font-semibold">
-              {drafts.length}
-            </span>
-
+          <div role="group" aria-label="Email status" className="flex flex-wrap gap-2">
+            {[
+              { value: "draft", label: "Drafts" },
+              { value: "failed", label: "Failed sends" }
+            ].map(item => (
+              <button
+                key={item.value}
+                type="button"
+                aria-pressed={status === item.value}
+                disabled={busy}
+                onClick={() => setStatus(item.value)}
+                className={`rounded-lg px-3 py-2 text-sm font-semibold ${
+                  status === item.value
+                    ? "bg-indigo-600 text-white"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {item.label} ({summary?.[item.value] ?? "—"})
+              </button>
+            ))}
           </div>
 
           {/* Search */}
@@ -271,11 +254,19 @@ export default function EmailDrafts() {
             <input
               value={search}
               onChange={e => setSearch(e.target.value)}
-              placeholder="Search drafts..."
+              aria-label={status === "draft" ? "Search drafts" : "Search failed sends"}
+              placeholder={status === "draft" ? "Search drafts..." : "Search failed sends..."}
               className="w-full border border-slate-300 rounded-xl pl-10 pr-4 py-3 outline-none focus:ring-2 focus:ring-indigo-500"
             />
 
           </div>
+
+          {!loading && !error && summary?.[status] > drafts.length && (
+            <p className="text-sm text-slate-500">
+              Showing the latest {drafts.length} of {summary[status]} {status === "draft" ? "drafts" : "failed sends"}.
+              Search covers these {drafts.length} records.
+            </p>
+          )}
 
           {loading ? (
 
@@ -300,11 +291,15 @@ export default function EmailDrafts() {
               />
 
               <h3 className="font-semibold mt-4">
-                No drafts found
+                {status === "draft" ? "No drafts found" : "No failed sends found"}
               </h3>
 
               <p className="text-sm text-slate-500 mt-2">
-                Generate an email from Discover Founders.
+                {search.trim()
+                  ? "Try a different company, founder, or subject."
+                  : status === "draft"
+                    ? "Generate an email from Discover Founders."
+                    : "Emails that fail to send will appear here for retry."}
               </p>
 
             </div>
@@ -374,7 +369,7 @@ export default function EmailDrafts() {
 
                     <Pencil size={16} />
 
-                    Edit Draft
+                    {status === "failed" ? "Review and retry" : "Edit Draft"}
 
                   </button>
 
