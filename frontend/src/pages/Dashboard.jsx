@@ -37,7 +37,7 @@ export default function Dashboard() {
 
         const [startups, emails] = await Promise.all([
           api.get("/startups?limit=1"),
-          api.get("/emails/history")
+          api.get("/emails/history", { params: { summaryOnly: true } })
         ]);
 
         setStats({

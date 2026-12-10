@@ -1,11 +1,23 @@
 const Profile = require("../models/Profile");
 const Startup = require("../models/Startup");
+const { performance } = require("node:perf_hooks");
 
 const matchFounders = require(
   "../services/matchingService"
 );
 
+async function recordTiming(res, name, operation) {
+  const start = performance.now();
+  try {
+    return await operation();
+  } finally {
+    const duration = (performance.now() - start).toFixed(1);
+    res.append("Server-Timing", `${name};dur=${duration}`);
+  }
+}
+
 exports.getMatches = async (req, res) => {
+  let profileSummary;
   try {
     const userId = req.user.userId;
 
@@ -22,9 +34,9 @@ exports.getMatches = async (req, res) => {
     }
 
     // Find logged-in candidate's profile
-    const profile = await Profile.findOne({
-      userId
-    }).lean();
+    const profile = await recordTiming(res, "profile", () =>
+      Profile.findOne({ userId }).lean()
+    );
 
     if (!profile) {
       return res.status(404).json({
@@ -32,27 +44,34 @@ exports.getMatches = async (req, res) => {
       });
     }
 
+    profileSummary = {
+      fullName: profile.fullName,
+      preferredRole: profile.preferredRole,
+      skills: profile.skills || []
+    };
+
     if (
-      !profile.skills.length &&
+      !profile.skills?.length &&
       !profile.preferredRole &&
-      !profile.interests.length &&
-      !profile.education.length &&
+      !profile.interests?.length &&
+      !profile.education?.length &&
       !profile.experience &&
-      !profile.previousCompanies.length
+      !profile.previousCompanies?.length
     ) {
       return res.status(400).json({
+        profile: profileSummary,
         message: "Add professional details to your profile"
       });
     }
 
     // Get startup database
-    const startups = await Startup.find()
-      .sort({ companyName: 1 })
-      .limit(1000)
-      .lean();
+    const startups = await recordTiming(res, "startups", () =>
+      Startup.find().sort({ companyName: 1 }).limit(1000).lean()
+    );
 
     if (!startups.length) {
       return res.status(200).json({
+        profile: profileSummary,
         total: 0,
         recommendations: []
       });
@@ -95,13 +114,13 @@ exports.getMatches = async (req, res) => {
     }));
 
     // Send candidate and startups to Python
-    const result = await matchFounders(
-      candidateData,
-      startupData
+    const result = await recordTiming(res, "ranking", () =>
+      matchFounders(candidateData, startupData)
     );
 
     res.status(200).json({
       message: "Recommendations generated successfully",
+      profile: profileSummary,
       total: result.total,
       recommendations:
         result.recommendations.slice(0, limit)
@@ -111,6 +130,7 @@ exports.getMatches = async (req, res) => {
     console.error(error.message);
 
     res.status(error.status || 500).json({
+      profile: profileSummary,
       message: error.status === 503
         ? error.message
         : "Unable to generate recommendations"

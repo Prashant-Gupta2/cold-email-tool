@@ -77,6 +77,22 @@ def build_founder_text(startup, founder):
     ])
 
 
+def explain_text_match(startup, shared_weights, feature_names, analyze, skill_labels):
+    # Each product is the contribution of a shared feature to cosine similarity.
+    ranked = sorted(
+        zip(shared_weights.indices, shared_weights.data),
+        key=lambda item: (-item[1], item[0])
+    )
+    words = [feature_names[i] for i, _ in ranked if " " not in feature_names[i]]
+    description = set(analyze(startup.description))
+    in_description = [word for word in words if word in description]
+    choices = in_description or words
+    word = next((word for word in choices if word in skill_labels), choices[0])
+    label = skill_labels.get(word, word)
+    source = "company description" if in_description else "founder listing"
+    return f"Your profile and the {source} for {startup.companyName} both mention “{label}”."
+
+
 # Main founder matching function
 def match_founders(candidate, startups):
 
@@ -111,10 +127,13 @@ def match_founders(candidate, startups):
         stop_words="english",
         ngram_range=(1, 2)
     )
+    analyze = vectorizer.build_analyzer()
+    skill_labels = {normalize(skill): skill.strip() for skill in candidate.skills}
 
     try:
 
         vectors = vectorizer.fit_transform(documents)
+        feature_names = vectorizer.get_feature_names_out()
 
         # Compare candidate vector with founder vectors
         similarities = cosine_similarity(
@@ -306,8 +325,11 @@ def match_founders(candidate, startups):
         if not reasons:
 
             if similarity > 0:
+                shared_weights = vectors[0:1].multiply(vectors[index + 1:index + 2])
                 reasons.append(
-                    "Ranked by profile and company text similarity"
+                    explain_text_match(
+                        startup, shared_weights.tocsr(), feature_names, analyze, skill_labels
+                    )
                 )
             else:
                 reasons.append(

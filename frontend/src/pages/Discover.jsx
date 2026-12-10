@@ -30,12 +30,11 @@ export default function Discover() {
   const [founders, setFounders] = useState([]);
   const [profile, setProfile] = useState(null);
 
-  const [totalFounders, setTotalFounders] = useState(0);
+  const [totalFounders, setTotalFounders] = useState(null);
 
-  const [summary, setSummary] = useState({
-    draft: 0,
-    sent: 0
-  });
+  const [summary, setSummary] = useState(null);
+  const [matchRevision, setMatchRevision] = useState(0);
+  const [summaryRevision, setSummaryRevision] = useState(0);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -55,73 +54,67 @@ export default function Discover() {
   const editorRef = useRef(null);
 
   const busy = Boolean(generatingId) || editorBusy;
-
-  // Fetch outreach statistics
-
-  const fetchSummary = async () => {
-
-    try {
-
-      const { data } = await api.get("/emails/history");
-
-      setSummary(data.summary);
-
-    } catch (error) {
-
-      console.error("Unable to load outreach statistics");
-
-    }
-  };
-
-  // Fetch matching recommendations
-
-  const fetchDiscoverData = async () => {
-
-    setLoading(true);
-    setError("");
-    setNeedsProfile(false);
-
-    try {
-
-      const profileResponse = await api.get("/profile");
-
-      setProfile(profileResponse.data.profile);
-
-      const { data } = await api.get(
-        "/startups/match?limit=100"
-      );
-
-      setFounders(data.recommendations || []);
-      setTotalFounders(data.total || 0);
-
-      await fetchSummary();
-
-    } catch (error) {
-
-      if (error.response?.status === 404) {
-
-        setNeedsProfile(true);
-
-      } else {
-
-        setError(
-          error.response?.data?.message ||
-          "Unable to load recommendations"
-        );
-
-      }
-
-    } finally {
-
-      setLoading(false);
-    }
-  };
+  const hasResults = totalFounders !== null;
 
   useEffect(() => {
+    const controller = new AbortController();
+    api.get("/emails/history", {
+      params: { summaryOnly: true },
+      signal: controller.signal
+    }).then(({ data }) => {
+      if (!controller.signal.aborted) setSummary(data.summary);
+    }).catch(() => {
+      if (!controller.signal.aborted) setSummary(null);
+    });
+    return () => controller.abort();
+  }, [matchRevision, summaryRevision]);
 
-    fetchDiscoverData();
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadMatches = async () => {
+      setLoading(true);
+      setError("");
+      setNeedsProfile(false);
 
-  }, []);
+      try {
+        const { data } = await api.get("/startups/match", {
+          params: { limit: 100 },
+          // The backend waits up to 90 seconds for the ranking service.
+          timeout: 120_000,
+          signal: controller.signal
+        });
+        if (controller.signal.aborted) return;
+        setFounders(data.recommendations);
+        setTotalFounders(data.total);
+        if (data.profile !== undefined) {
+          setProfile(data.profile);
+        } else {
+          // The previous API serves the profile separately during a rolling deployment.
+          setLoading(false);
+          const fallback = await api.get("/profile", { signal: controller.signal })
+            .catch(() => null);
+          if (fallback && !controller.signal.aborted) setProfile(fallback.data.profile);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        const response = error.response;
+        if (response?.data?.profile) setProfile(response.data.profile);
+        if (response?.status === 404 || response?.status === 400) {
+          setNeedsProfile(true);
+          setProfile(response.data.profile ?? null);
+          setFounders([]);
+          setTotalFounders(null);
+        } else {
+          setError(response?.data?.message || "Unable to load recommendations");
+        }
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    };
+
+    loadMatches();
+    return () => controller.abort();
+  }, [matchRevision]);
 
   // Industries available in recommendations
 
@@ -200,7 +193,7 @@ export default function Discover() {
 
       toast.success("Personalized email generated");
 
-      await fetchSummary();
+      setSummaryRevision(value => value + 1);
 
       editorRef.current?.scrollIntoView({
         behavior: "smooth",
@@ -226,7 +219,7 @@ export default function Discover() {
 
     setDraft(updatedDraft);
 
-    fetchSummary();
+    setSummaryRevision(value => value + 1);
   };
 
   const closeFounderModal = useCallback(() => {
@@ -246,14 +239,14 @@ export default function Discover() {
 
     {
       title: "Email Drafts",
-      value: summary.draft,
+      value: summary?.draft,
       icon: Mail,
       color: "bg-amber-50 text-amber-700 border-amber-100"
     },
 
     {
       title: "Test Emails Sent",
-      value: summary.sent,
+      value: summary?.sent,
       icon: Send,
       color: "bg-green-50 text-green-700 border-green-100"
     }
@@ -281,7 +274,7 @@ export default function Discover() {
         </div>
 
         <button
-          onClick={fetchDiscoverData}
+          onClick={() => setMatchRevision(value => value + 1)}
           disabled={loading || busy}
           className="flex items-center gap-2 px-4 py-2.5 border border-slate-300 rounded-xl bg-white hover:bg-slate-100"
         >
@@ -316,9 +309,7 @@ export default function Discover() {
               <div>
 
                 <h2 className="text-3xl font-bold">
-                  {loading || error || needsProfile
-                    ? "—"
-                    : item.value}
+                  {item.value ?? "—"}
                 </h2>
 
                 <p className="text-sm">
@@ -428,7 +419,7 @@ export default function Discover() {
 
           <AlertCircle size={22} />
 
-          {error}
+          {error}{hasResults && " Showing your previous matches."}
 
         </div>
 
@@ -436,7 +427,7 @@ export default function Discover() {
 
       {/* Main layout */}
 
-      {!needsProfile && !error && (
+      {!needsProfile && (!error || hasResults) && (
 
         <div className="grid grid-cols-1 2xl:grid-cols-[1.4fr_1fr] gap-6 items-start">
 
@@ -507,7 +498,13 @@ export default function Discover() {
 
             {/* Recommendations */}
 
-            {loading ? (
+            {loading && hasResults && (
+              <p role="status" className="text-sm text-slate-500">
+                Refreshing matches…
+              </p>
+            )}
+
+            {loading && !hasResults ? (
 
               <div className="flex flex-col items-center py-24 gap-4">
 
@@ -544,7 +541,7 @@ export default function Discover() {
 
                 <p className="text-sm text-slate-500">
                   Showing {filteredFounders.length}
-                  {" "}founder recommendations
+                  {" "}founder {filteredFounders.length === 1 ? "recommendation" : "recommendations"}
                 </p>
 
                 {filteredFounders.map((founder, index) => (
